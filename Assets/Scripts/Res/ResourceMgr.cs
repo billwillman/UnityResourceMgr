@@ -553,6 +553,24 @@ public class ResourceMgr : Singleton<ResourceMgr>
         }
     }
 
+    // Only look in the two loaded-object indexes. Never load an asset in order to release it.
+    public UnityEngine.Object FindLoadedObjectFromPath(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return null;
+        var asset = (mAssetLoader as AssetLoader)?.FindLoadedObjectFromPath(path);
+        if (asset && AssetCacheManager.Instance.FindOrgObjCache(asset)?.RefCount > 0) return asset;
+        return (mResLoader as ResourcesLoader)?.FindLoadedObjectFromPath(path);
+    }
+
+    /// <summary>Forwards a resolved resource to DestroyObject. Returns false if the lookup fails.</summary>
+    public bool DestroyObjectFromPath(string path, bool isUnloadAsset = false)
+    {
+        var asset = FindLoadedObjectFromPath(path);
+        if (!asset) return false;
+        DestroyObject(asset, isUnloadAsset);
+        return true;
+    }
+
     // isUnloadAsset is used by not GameObject
     public void DestroyObject(UnityEngine.Object obj, bool isUnloadAsset = false)
     {

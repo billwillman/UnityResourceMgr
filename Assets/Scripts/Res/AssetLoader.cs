@@ -1341,6 +1341,14 @@ public sealed class AssetLoader : IResourceLoader {
         return PreloadAllType(abFileName, tt, onEnd);
     }
 
+    internal UnityEngine.Object FindLoadedObjectFromPath(string fileName) {
+#if USE_LOWERCHAR
+        fileName = fileName.ToLower();
+#endif
+        var info = FindAssetInfo(fileName);
+        return info == null ? null : info.GetOrgAsset(fileName);
+    }
+
     public AssetInfo FindAssetInfo(string fileName) {
         if (string.IsNullOrEmpty(fileName))
             return null;
@@ -1493,20 +1501,20 @@ public sealed class AssetLoader : IResourceLoader {
         if (!LoadAssetInfo(asset, ref addCount, fileName))
             return null;
 
-        if (isNew) {
-            // 第一次才会这样处理
-            if (cacheType == ResourceCacheType.rctRefAdd)
-                AddOrUpdateAssetCache(asset);
-            else
+        T ret = asset.LoadObject(fileName, typeof(T)) as T;
+        if (ret == null) {
+            if (isNew) {
+                // 包和依赖可能已经载入。交回正常回收流程，调用方没有取得资源引用。
                 AddOrUpdateDependAssetCache(asset);
-        } else {
-            if (cacheType == ResourceCacheType.rctRefAdd) {
-                // 只对自己+1处理
-                AssetCacheManager.Instance.CacheAddRefCount(asset.Cache);
+                if (asset.Cache == null) {
+                    asset.Cache = AssetBundleCache.Create(asset);
+                    AssetCacheManager.Instance._AddTempAsset(asset.Cache);
+                }
             }
+            return null;
         }
 
-        T ret = asset.LoadObject(fileName, typeof(T)) as T;
+        AddRefAssetCache(asset, isNew, cacheType);
         if (cacheType == ResourceCacheType.rctNone) {
             if (isNew) {
                 if (asset.Cache == null)

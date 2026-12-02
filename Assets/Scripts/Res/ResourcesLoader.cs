@@ -408,6 +408,9 @@ public sealed class ResourcesLoader: IResourceLoader
 				{
 					string err = StringHelper.Format("LoadObjectAsync: ({0}) error!", fileName);
 					LogMgr.Instance.LogError(err);
+					// Complete failed asynchronous operations as well. Otherwise
+					// BaseResLoaderAsyncMgr cannot remove the pending binding.
+					if (onProcess != null) onProcess(1.0f, true, null);
 					return;
 				}
 
@@ -678,139 +681,62 @@ public sealed class ResourcesLoader: IResourceLoader
 
 #endregion public function
 
-	private AssetCache FindCache(string fileName, System.Type resType)
-	{
-		AssetCache ret;
-		CacheKey key = CreateCacheKey(fileName, resType);
-		if (m_CacheMap.TryGetValue(key, out ret))
-			return ret;
-		return null;
-	}
+	// The path is indexed once. More than one requested type can map to the same Resources file.
+    private readonly Dictionary<string, List<ResourceAssetCache>> m_CacheMap =
+        new Dictionary<string, List<ResourceAssetCache>>(StringComparer.Ordinal);
 
-	private T FindCache<T>(string fileName) where T: UnityEngine.Object
-	{
-		AssetCache cache = FindCache(fileName, typeof(T));
-		if (cache == null)
-			return null;
+    private static string CachePath(string path) =>
+        path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase) ? path.Substring(7) : path;
 
-		ResourceAssetCache resCache = cache as ResourceAssetCache;
-		if (resCache == null)
-			return null;
+    private T FindCache<T>(string fileName) where T : UnityEngine.Object
+    {
+        if (m_CacheMap.TryGetValue(CachePath(fileName), out var entries))
+            foreach (var entry in entries)
+                if (entry.TargetType == typeof(T)) return entry.Target as T;
+        return null;
+    }
 
-		return resCache.Target as T;
-	}
+    internal UnityEngine.Object FindLoadedObjectFromPath(string fileName)
+    {
+        if (!m_CacheMap.TryGetValue(CachePath(fileName), out var entries)) return null;
+        UnityEngine.Object result = null;
+        foreach (var entry in entries)
+        {
+            if (!entry.Target || entry.RefCount <= 0) continue;
+            // An address alone cannot identify two distinct live subassets.
+            if (result && result != entry.Target) return null;
+            result = entry.Target;
+        }
+        return result;
+    }
 
-	internal void OnCacheDestroy(ResourceAssetCache cache)
-	{
-		if (cache == null)
-			return;
+    internal void OnCacheDestroy(ResourceAssetCache cache)
+    {
+        if (cache == null || string.IsNullOrEmpty(cache.FileName) ||
+            !m_CacheMap.TryGetValue(CachePath(cache.FileName), out var entries)) return;
+        entries.Remove(cache);
+        if (entries.Count == 0) m_CacheMap.Remove(CachePath(cache.FileName));
+    }
 
-		if (cache.TargetType == null)
-			return;
-		
-		string fileName = cache.FileName;
-		if (string.IsNullOrEmpty(fileName))
-			return;
-
-		System.Type resType = cache.TargetType;
-		CacheKey key = CreateCacheKey(fileName, resType);
-		if (m_CacheMap.ContainsKey(key))
-			m_CacheMap.Remove(key);
-	}
-
-	private void AddCacheMap(AssetCache cache)
-	{
-		if (cache == null)
-			return;
-		ResourceAssetCache resCache = cache as ResourceAssetCache;
-		if (resCache == null)
-			return;
-		AddCacheMap(resCache);
-	}
-
-	private void AddCacheMap(ResourceAssetCache cache)
-	{
-		if (cache == null || cache.Target == null || cache.TargetType == null)
-			return;
-
-		string fileName = cache.FileName;
-		if (string.IsNullOrEmpty(fileName))
-			return;
-		
-		System.Type resType = cache.TargetType;
-		CacheKey key = CreateCacheKey(fileName, resType);
-
-		if (m_CacheMap.ContainsKey(key))
-		{
-			if (m_CacheMap[key] != cache)
-			{
-				//AssetCache oldCache = m_CacheMap[key];
-				m_CacheMap[key] = cache;
-				Debug.LogErrorFormat("[AddCacheMap] CacheMap {0} exists!", fileName);
-			}
-
-			return;
-		}
-
-		m_CacheMap.Add(key, cache);
-	}
-
-	private sealed class CacheKeyComparser: StructComparser<CacheKey>
-	{}
-
-	private struct CacheKey: IEquatable<CacheKey>
-	{
-		public string fileName;
-		public System.Type resType;
-
-		public bool Equals(CacheKey other) {
-			return this == other;
-		}
-
-		public override bool Equals(object obj) {
-			if (obj == null)
-				return false;
-
-			if (GetType() != obj.GetType())
-				return false;
-
-			if (obj is CacheKey) {
-				CacheKey other = (CacheKey)obj;
-				return Equals(other);
-			}
-			else
-				return false;
-
-		}
-
-		public override int GetHashCode() {
-			int ret = FilePathMgr.InitHashValue();
-			FilePathMgr.HashCode(ref ret, fileName);
-			FilePathMgr.HashCode(ref ret, resType);
-			return ret;
-		}
-
-		public static bool operator ==(CacheKey a, CacheKey b) {
-			return (a.resType == b.resType) && (string.Compare(a.fileName, b.fileName) == 0);
-		}
-
-		public static bool operator !=(CacheKey a, CacheKey b) {
-			return !(a == b);
-		}
-	}
-
-	private CacheKey CreateCacheKey(string fileName, System.Type resType)
-	{
-		CacheKey ret = new CacheKey();
-		ret.fileName = fileName;
-		ret.resType = resType;
-		return ret;
-	}
+    private void AddCacheMap(AssetCache cache)
+    {
+        if (!(cache is ResourceAssetCache entry) || !entry.Target || entry.TargetType == null ||
+            string.IsNullOrEmpty(entry.FileName)) return;
+        string path = CachePath(entry.FileName);
+        if (!m_CacheMap.TryGetValue(path, out var entries))
+            m_CacheMap.Add(path, entries = new List<ResourceAssetCache>(1));
+        for (int i = 0; i < entries.Count; i++)
+        {
+            if (entries[i].TargetType != entry.TargetType) continue;
+            entries[i] = entry;
+            return;
+        }
+        entries.Add(entry);
+    }
 
     public void AutoUpdateClear()
     {
         m_CacheMap.Clear ();
     }
 
-	private Dictionary<CacheKey, AssetCache> m_CacheMap = new Dictionary<CacheKey, AssetCache>(CacheKeyComparser.Default);
 }
