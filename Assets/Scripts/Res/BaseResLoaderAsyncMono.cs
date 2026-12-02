@@ -94,6 +94,27 @@ namespace NsLib.ResMgr {
             return RemoveSUBID(obj.GetInstanceID());
         }
 
+        public bool HasLoadingAsync(UnityEngine.Object obj, BaseResLoaderAsyncType asyncType, string resName = null) {
+            if (obj == null || m_LoadingList == null || m_LoadingList.Count == 0)
+                return false;
+            int targetId = obj.GetInstanceID();
+            var node = m_LoadingList.First;
+            while (node != null) {
+                if (node.Value != null) {
+                    var n = node.Value as ListenerLoaderNode;
+                    if (n != null) {
+                        ulong id = n.SubID;
+                        if (GetIntSubID(id) == targetId && GetSubType(id) == asyncType &&
+                            (resName == null || string.Equals(n.resName, resName, System.StringComparison.Ordinal))) {
+                            return true;
+                        }
+                    }
+                }
+                node = node.Next;
+            }
+            return false;
+        }
+
         protected bool RemoveSUBID(int subID) {
             if (m_LoadingList == null)
                 return false;
@@ -117,7 +138,7 @@ namespace NsLib.ResMgr {
 
         }
 
-		private bool RemoveSUBID(string fileName, int subID, BaseResLoaderAsyncType asyncType, out bool isSame) {
+		private bool RemoveSUBID(string fileName, int subID, BaseResLoaderAsyncType asyncType, out bool isSame, bool isRemoveExists = true) {
 			isSame = false;
             if (m_LoadingList == null)
                 return false;
@@ -133,8 +154,10 @@ namespace NsLib.ResMgr {
 						if (isSame)
 							return false;
 						
-                        n.Dispose();
-                        return true;
+                        if (isRemoveExists) {
+                            n.Dispose();
+                            return true;
+                        }
                     }
                 }
                 node = next;
@@ -194,13 +217,13 @@ namespace NsLib.ResMgr {
 			return ret;
         }
 
-		protected int ReMake(string fileName, UnityEngine.Object obj, BaseResLoaderAsyncType asyncType, bool isMatInst, out ulong id, string resName = "", string tag = "") {
+		protected int ReMake(string fileName, UnityEngine.Object obj, BaseResLoaderAsyncType asyncType, bool isMatInst, out ulong id, string resName = "", string tag = "", bool isRemoveExists = true) {
             id = 0;
             if (obj == null)
                 return -1;
             int subID = obj.GetInstanceID();
 			bool isSame;
-			RemoveSUBID(fileName, subID, asyncType, out isSame);
+			RemoveSUBID(fileName, subID, asyncType, out isSame, isRemoveExists);
 			if (!isSame) {
 				id = MakeLongSubID (subID, asyncType);
 				if (AddLoadingNode (fileName, id, obj, isMatInst, resName, tag))
@@ -361,7 +384,9 @@ namespace NsLib.ResMgr {
 
 				Material target;
 				if (ExitsResKeyTag<Material> (renderer, fileName, out target)) {
-					if (renderer.sharedMaterial == null) {
+					bool isSameLoading;
+					RemoveSUBID(fileName, renderer.GetInstanceID(), BaseResLoaderAsyncType.SpriteRenderMaterial, out isSameLoading, true);
+					if (renderer.sharedMaterial != target) {
 						renderer.sharedMaterial = target;
 						ClearInstanceMaterialMap (renderer);
 					}
@@ -369,7 +394,7 @@ namespace NsLib.ResMgr {
 				}
 
 				ulong id;
-				int rk = ReMake (fileName, renderer, BaseResLoaderAsyncType.SpriteRenderMaterial, false, out id);
+				int rk = ReMake (fileName, renderer, BaseResLoaderAsyncType.SpriteRenderMaterial, false, out id, string.Empty, fileName);
 				if (rk < 0)
 					return false;
 				if (rk == 0)
@@ -392,7 +417,9 @@ namespace NsLib.ResMgr {
 
 				Material target;
 				if (ExitsResKeyTag<Material> (renderer, fileName, out target)) {
-					if (renderer.sharedMaterial == null) {
+					bool isSameLoading;
+					RemoveSUBID(fileName, renderer.GetInstanceID(), BaseResLoaderAsyncType.MeshRenderMaterial, out isSameLoading, true);
+					if (renderer.sharedMaterial != target) {
 						renderer.sharedMaterial = target;
 						ClearInstanceMaterialMap (renderer);
 					}
@@ -400,7 +427,7 @@ namespace NsLib.ResMgr {
 				}
 
 				ulong id;
-				int rk = ReMake (fileName, renderer, BaseResLoaderAsyncType.MeshRenderMaterial, false, out id);
+				int rk = ReMake (fileName, renderer, BaseResLoaderAsyncType.MeshRenderMaterial, false, out id, string.Empty, fileName);
 				if (rk < 0)
 					return false;
 				if (rk == 0)
@@ -423,7 +450,9 @@ namespace NsLib.ResMgr {
 
 				Material target;
 				if (ExitsResKeyTag<Material>(renderer, fileName, out target)) {
-					if (renderer.sharedMaterial == null) {
+					bool isSameLoading;
+					RemoveSUBID(fileName, renderer.GetInstanceID(), BaseResLoaderAsyncType.LineRenderMaterial, out isSameLoading, true);
+					if (renderer.sharedMaterial != target) {
 						renderer.sharedMaterial = target;
 						ClearInstanceMaterialMap(renderer);
 					}
@@ -431,7 +460,7 @@ namespace NsLib.ResMgr {
 				}
 
 				ulong id;
-				int rk = ReMake(fileName, renderer, BaseResLoaderAsyncType.LineRenderMaterial, false, out id);
+				int rk = ReMake(fileName, renderer, BaseResLoaderAsyncType.LineRenderMaterial, false, out id, string.Empty, fileName);
 				if (rk < 0)
 					return false;
 				if (rk == 0)
